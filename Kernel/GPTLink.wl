@@ -35,11 +35,11 @@ promptPattern = _String | _Image | {_String, _Image} | {_String, _Graphics} | {_
 
 
 CreateType[GPTChatObject, {
-	"Endpoint" -> "https://api.openai.com", 
-	"Temperature" -> 0.7, 
+	"Endpoint" -> "https://api.anthropic.com", 
+	"Temperature" -> 0.3, 
 	"User", 
-	"APIToken" :> SystemCredential["OPENAI_API_KEY"], 
-	"Model" -> "gpt-4-turbo-preview", 
+	"APIToken" :> With[{x = SystemCredential["Anthropic_API_KEY"]}, If[MissingQ[x], "", x] ], 
+	"Model" -> "claude-haiku-4-5", 
 	"MaxTokens" -> 70000, 
 	"TotalTokens" -> 0, 
 	"Tools" -> {}, 
@@ -47,7 +47,8 @@ CreateType[GPTChatObject, {
 	"ToolFunction" -> defaultToolFunction,
 	"ToolChoice" -> "auto", 
 	"Messages" -> {}, 
-	"Logger" -> None
+	"Logger" -> None,
+	"Icon" -> Import[FileNameJoin[{$InputFileName//ParentDirectory, "Assets", "ico.png"}]]
 }]; 
 
 
@@ -144,10 +145,14 @@ Module[{
 }, 
 	url = URLBuild[{endpoint, "v1", "chat", "completions"}]; 
 	
-	headers = {
-		"Authorization" -> "Bearer " <> apiToken, 
-		"X-API-KEY" -> apiToken
-	}; 
+	headers = If[StringQ[apiToken] && TrueQ[StringLength[apiToken] > 0], 
+		{
+			"Authorization" -> "Bearer " <> apiToken, 
+			"X-API-KEY" -> apiToken
+		} 
+	,
+		{}
+	];
 	
 	messages = chat["Messages"]; 
 	
@@ -196,6 +201,7 @@ Module[{
 									$cbk = Function[$result,
 									  Do[
 										If[StringQ[$result[[ i]]], 
+											
 											Append[chat, <|
 												"role" -> "tool", 
 												"content" -> $result[[ i]], 
@@ -210,10 +216,18 @@ Module[{
 										];
 									  , {i, Length[$result ]}];
 
-									  If[secondCall === GPTChatComplete, 
-											secondCall[chat, opts], 
-											(*Else*)
-											secondCall[chat, callback, secondCall, opts]
+									  (* Echo["GPTLink >> After tool calls >> Messages:"]; *)
+									  $logger[<||>]; 
+									  (* Echo[chat["Messages"] // Length]; *)
+
+									  If[chat["OldMessagesLength"] =!= Length[chat["Messages"] ],
+									  	chat["OldMessagesLength"] = Length[chat["Messages"] ];
+									  	(* Echo["GPTLink >> Subcall"]; *)
+										GPTChatCompleteAsync[chat, callback, opts];
+			
+									  ,
+									  	(* Echo["GPTLink >> Nothing to do. No new messages"]; *)
+										callback[chat];
 									  ];
 									];
 									
@@ -221,18 +235,21 @@ Module[{
 								
 									toolHandler[chat["Messages"][[-1]], $cbk];
 								];
-								callback[chat];
+								
 								,
 								(*Else*)
 								callback[chat];
 							
 							, 
 							(*Else*)
+								$logger[<|"Error" -> "No messages provided in the reply"|>]; 
 								Message[GPTChatCompleteAsync::err, responseAssoc]; $Failed
 							], 
 						(*Else*)
+							$logger[<|"Error" -> "Response is not valid JSON"|>]; 
 							Message[GPTChatCompleteAsync::err, responseAssoc]; $Failed
 						], 
+						$logger[<|"Error" -> "Response code: "<>ToString[(#["StatusCode"])]|>]; 
 						$Failed
 					]
 				] ]
